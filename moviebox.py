@@ -196,7 +196,7 @@ class MovieBoxClient:
             json_body={"keyword": kw, "page": page, "perPage": 50,
                        "subjectType": stype, "tabId": "All"},
             headers=self._hdrs(kind="api"),
-            timeout=7, attempts=4, needs_token=True, set_auth=True,
+            timeout=5, attempts=3, needs_token=True, set_auth=True,
             accept=lambda resp: (resp.json() or {}).get("code") == 0,
         )
         if r is None:
@@ -224,8 +224,8 @@ class MovieBoxClient:
             queries.append(stripped)
 
         found: dict[str, dict] = {}
-        for q in queries[:2]:
-            for page in (1, 2):
+        for q in queries[:1]:
+            for page in (1,):
                 items = self._search_raw(q, stype, page)
                 if not items:
                     break
@@ -249,6 +249,29 @@ class MovieBoxClient:
                             "score": sc,
                         }
                 if len(items) < 45:
+                    break
+        # Fallback only when the primary query found nothing.
+        if not found:
+            for q in queries[1:]:
+                for page in (1, 2):
+                    items = self._search_raw(q, stype, page)
+                    for it in items:
+                        sid = str(it.get("subjectId") or "")
+                        dp = str(it.get("detailPath") or "")
+                        name = str(it.get("title") or "").strip()
+                        if not sid or not dp or not name:
+                            continue
+                        sc = title_score(title, name, year, it.get("releaseDate") or "")
+                        if sc > 0 and sid not in found:
+                            found[sid] = {
+                                "subjectId": sid, "detailPath": dp, "title": name,
+                                "releaseDate": str(it.get("releaseDate") or ""),
+                                "lang": lang_of(name), "score": sc,
+                            }
+                    if items and len(items) >= 45:
+                        continue
+                    break
+                if found:
                     break
 
         out = sorted(found.values(), key=lambda x: -x["score"])
@@ -307,7 +330,7 @@ class MovieBoxClient:
             r = self.pool.request(
                 "GET", f"{SITE}/{seg}/{dp}",
                 headers={"Accept": "text/html", "User-Agent": UA},
-                timeout=10, attempts=3, needs_token=False, set_auth=False,
+                timeout=6, attempts=2, needs_token=False, set_auth=False,
                 accept=lambda resp: '"__NUXT_DATA__"' in resp.text,
             )
             if r is None:
@@ -328,7 +351,7 @@ class MovieBoxClient:
             "GET", SITE + DETAIL_PATH,
             params={"subjectId": sid, "detailPath": dp},
             headers=self._hdrs(referer=f"{SITE}/movies/{dp}"),
-            timeout=7, attempts=3, needs_token=False, set_auth=False,
+            timeout=5, attempts=3, needs_token=False, set_auth=False,
             accept=lambda resp: bool((resp.json().get("data") or {}).get("subject")),
         )
         d = None
@@ -352,7 +375,7 @@ class MovieBoxClient:
             params={"subjectId": sid, "se": str(se), "ep": str(ep),
                     "detailPath": dp},
             headers=self._hdrs(referer=referer),
-            timeout=8, attempts=4, needs_token=True,
+            timeout=6, attempts=3, needs_token=True,
             set_auth=False, set_cookie=True,
             accept=lambda resp: self._has_media(resp),
         )

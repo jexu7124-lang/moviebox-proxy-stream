@@ -34,7 +34,8 @@ HOST = os.environ.get("HOST", "0.0.0.0")
 VERSION = "2.0.0"
 ADDON_ID = "com.movieboxonline.proxy.streams"
 ADDON_NAME = "MovieBox Online · 4K Proxy Streams"
-DEADLINE = float(os.environ.get("MB_DEADLINE", "40"))
+DEADLINE = float(os.environ.get("MB_DEADLINE", "9.0"))
+FULL_BUDGET = float(os.environ.get("MB_FULL_BUDGET", "35"))
 WORKERS = int(os.environ.get("MB_WORKERS", "16"))
 MAX_CANDIDATES = int(os.environ.get("MB_MAX_CANDIDATES", "30"))
 SAFETY_MAX = int(os.environ.get("MB_MAX_STREAMS", "250"))
@@ -161,16 +162,17 @@ def _allowed_lang(c: dict, cfg: dict) -> bool:
     return True
 
 
-def _resolve(ctype: str, imdb: str, se: int, ep: int, cfg: dict) -> list[dict]:
+def _resolve(ctype: str, imdb: str, se: int, ep: int, cfg: dict,
+             budget: float = DEADLINE) -> tuple[list[dict], bool]:
     """Collect ALL stream rows across every resolution (up to 4K) and language."""
     meta = MB.cinemeta(ctype, imdb)
     if not meta or not meta.get("name"):
-        return []
+        return [], True
     title, year = meta["name"], meta.get("year")
 
     cands = MB.search(title, ctype, year)
     if not cands:
-        return []
+        return [], True
     best = cands[0]["score"]
     core = _norm(cands[0]["title"])
     limit = cfg["max_streams"] or SAFETY_MAX
@@ -196,7 +198,7 @@ def _resolve(ctype: str, imdb: str, se: int, ep: int, cfg: dict) -> list[dict]:
         try:
             futs = [ex.submit(MB.dubs, c["subjectId"], c["detailPath"])
                     for c in seeds]
-            for f in as_completed(futs, timeout=12):
+            for f in as_completed(futs, timeout=max(1.0, min(4.0, budget * 0.35))):
                 try:
                     dubs = f.result()
                 except Exception:
@@ -254,7 +256,8 @@ def _resolve(ctype: str, imdb: str, se: int, ep: int, cfg: dict) -> list[dict]:
         return cards
 
     cards: list[dict] = []
-    t_end = time.time() + DEADLINE
+    t_end = time.time() + budget
+    complete = True
     ex = ThreadPoolExecutor(max_workers=min(WORKERS, max(1, len(jobs))))
     try:
         futs = {ex.submit(one, c, s, e): c for c, s, e in jobs}
@@ -264,7 +267,7 @@ def _resolve(ctype: str, imdb: str, se: int, ep: int, cfg: dict) -> list[dict]:
             except Exception:
                 pass
     except TimeoutError:
-        pass  # Return completed streams instead of failing the request.
+        complete = False  # Return completed streams; background fills the rest.
     finally:
         ex.shutdown(wait=False, cancel_futures=True)
 
@@ -285,8 +288,18 @@ def _resolve(ctype: str, imdb: str, se: int, ep: int, cfg: dict) -> list[dict]:
         uniq.sort(key=lambda c: (-c["_res"],
                                  order.get(c["_lang"], 5) if c["_lang"] else 0,
                                  c["_label"].lower()))
-    return [{"name": c["name"], "title": c["title"], "url": c["url"]}
-            for c in uniq[:limit]]
+    return ([{"name": c["name"], "title": c["title"], "url": c["url"]}
+             for c in uniq[:limit]], complete)
+
+
+def _background_fill(ctype: str, imdb: str, se: int, ep: int,
+                     cfg: dict, key: tuple):
+    try:
+        full, _ = _resolve(ctype, imdb, se, ep, cfg, budget=FULL_BUDGET)
+        if full:
+            ANSWER_CACHE.put(key, full, 1200)
+    except Exception:
+        pass
 
 
 def stream_answer(ctype: str, imdb: str, se: int, ep: int, cfg: dict) -> tuple[list[dict], bool]:
@@ -299,9 +312,13 @@ def stream_answer(ctype: str, imdb: str, se: int, ep: int, cfg: dict) -> tuple[l
         if not active:
             _BUILDING.add(key)
     try:
-        streams = _resolve(ctype, imdb, se, ep, cfg)
-        ANSWER_CACHE.put(key, streams, 1200 if streams else 20)
-        return streams, False
+        streams, complete = _resolve(ctype, imdb, se, ep, cfg, budget=DEADLINE)
+        ANSWER_CACHE.put(key, streams, 1200 if complete and streams else 25)
+        if not complete:
+            threading.Thread(target=_background_fill,
+                             args=(ctype, imdb, se, ep, cfg, key),
+                             daemon=True).start()
+        return streams, not complete
     except NoVerifiedProxy:
         threading.Thread(target=POOL.top_up, daemon=True).start()
         return [], False

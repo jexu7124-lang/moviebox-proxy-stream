@@ -49,14 +49,14 @@ if not POOL_SOURCES:
     POOL_SOURCES = ["https://api.proxyscrape.com/v4/free-proxy-list/get"
                     "?request=display_proxies&proxy_format=protocolipport&format=text"]
 
-MAX_CANDIDATES = int(os.environ.get("MB_MAX_CANDIDATES", "800"))
-POOL_SIZE = int(os.environ.get("MB_POOL_SIZE", "120"))
-PROBE_WORKERS = int(os.environ.get("MB_PROBE_WORKERS", "80"))
-HARVEST_EVERY = int(os.environ.get("MB_HARVEST_EVERY", "15"))
-TOPUP_EVERY = int(os.environ.get("MB_TOPUP_EVERY", "12"))
-FULL_REFRESH_EVERY = int(os.environ.get("MB_POOL_REFRESH", "120"))
-MIN_HEALTHY = int(os.environ.get("MB_MIN_HEALTHY", "12"))
-PROBE_TIMEOUT = float(os.environ.get("MB_PROBE_TIMEOUT", "4"))
+MAX_CANDIDATES = int(os.environ.get("MB_MAX_CANDIDATES", "1200"))
+POOL_SIZE = int(os.environ.get("MB_POOL_SIZE", "160"))
+PROBE_WORKERS = int(os.environ.get("MB_PROBE_WORKERS", "64"))
+HARVEST_EVERY = int(os.environ.get("MB_HARVEST_EVERY", "10"))
+TOPUP_EVERY = int(os.environ.get("MB_TOPUP_EVERY", "8"))
+FULL_REFRESH_EVERY = int(os.environ.get("MB_POOL_REFRESH", "90"))
+MIN_HEALTHY = int(os.environ.get("MB_MIN_HEALTHY", "16"))
+PROBE_TIMEOUT = float(os.environ.get("MB_PROBE_TIMEOUT", "3.5"))
 
 CANARY = {
     "subjectId": "3718704959911776056",
@@ -150,6 +150,7 @@ class ProxyPool:
         self._requests_ok = 0
         self._mode = "cold"
         self._sources_used: list[str] = []
+        self._ticks: dict[str, float] = {}
 
     # ------------------------------------------------------------ lifecycle
     def start(self):
@@ -162,10 +163,21 @@ class ProxyPool:
         threading.Thread(target=self._health_loop, name="proxy-health", daemon=True).start()
         threading.Thread(target=self.refresh, kwargs={"force": True},
                          name="proxy-boot", daemon=True).start()
+        # Rapid early growth: fresh proxy waves right after boot so the pool
+        # reaches full strength in seconds, even on short-lived hosts.
+        def _boost():
+            for i in range(3):
+                time.sleep(4 + i * 3)
+                try:
+                    self.top_up(wave=90, fast=True)
+                except Exception:
+                    pass
+        threading.Thread(target=_boost, name="proxy-boost", daemon=True).start()
 
     def _harvest_loop(self):
         """Full fetch + verify across all sources; never stops."""
         while True:
+            self._ticks["harvest"] = time.time()
             try:
                 self.refresh(force=True)
             except Exception:
@@ -175,6 +187,7 @@ class ProxyPool:
     def _topup_loop(self):
         """Continuous small waves of fresh unseen proxies."""
         while True:
+            self._ticks["topup"] = time.time()
             time.sleep(TOPUP_EVERY)
             if time.time() - self._last_cand_fetch > 90 or not self._candidates:
                 try:
@@ -189,6 +202,7 @@ class ProxyPool:
     def _health_loop(self):
         """Parallel re-probe of active exits; urgent top-up if thin."""
         while True:
+            self._ticks["health"] = time.time()
             time.sleep(20)
             try:
                 with self._lock:
@@ -568,6 +582,7 @@ class ProxyPool:
                 "last_topup": self._last_topup,
                 "topups": self._topups,
                 "harvest_every_sec": HARVEST_EVERY,
+            "ticks": dict(self._ticks),
                 "topup_every_sec": TOPUP_EVERY,
                 "last_error": self._last_error,
                 "sources": self._sources_used,

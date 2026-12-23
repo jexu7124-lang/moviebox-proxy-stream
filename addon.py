@@ -32,6 +32,11 @@ from proxy_pool import ProxyPool, NoVerifiedProxy, SITE
 PORT = int(os.environ.get("PORT", "7000"))
 HOST = os.environ.get("HOST", "0.0.0.0")
 VERSION = "2.0.0"
+BOOT_TS = time.time()
+BUILD_HASH = __import__("hashlib").sha256(
+    b"|".join(open(os.path.join(os.path.dirname(__file__), f), "rb").read()
+             for f in ("addon.py", "moviebox.py", "proxy_pool.py"))
+).hexdigest()[:12]
 ADDON_ID = "com.movieboxonline.proxy.streams"
 ADDON_NAME = "MovieBox Online · 4K Proxy Streams"
 DEADLINE = float(os.environ.get("MB_DEADLINE", "8.0"))
@@ -409,6 +414,11 @@ class Handler(BaseHTTPRequestHandler):
                     "addon": ADDON_NAME,
                     "version": VERSION,
                     "mode": "proxy-only",
+                    "boot": BOOT_TS,
+                    "now": time.time(),
+                    "pid": os.getpid(),
+                    "threads": sorted(t.name for t in threading.enumerate()),
+                    "build": BUILD_HASH,
                     "cache": {
                         "answers": len(ANSWER_CACHE),
                         "meta": len(MB.meta_cache),

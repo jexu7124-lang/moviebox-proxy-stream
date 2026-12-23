@@ -8,9 +8,9 @@ audio languages, with a **4× continuously verified free proxy pool**.
 - **Stream-only manifest**: `resources: ["stream"]`, no catalogs.
 - **ALL streams by default**: every resolution (360p → 4K 2160p) and every
   language/dub/sub variant from search + detail `__NUXT_DATA__` payload.
-- **4× verified free proxy pool**: 5 public proxy sources, 800 candidates,
-  120 live exits, 3 always-running loops (full harvest / fast top-up / health
-  re-probe). Every proxy is verified with a real site token bootstrap AND a
+- **4× verified free proxy pool**: 5 public proxy sources, 1200 candidates,
+  160 live exits, 3 always-running loops (full harvest / fast top-up / health
+  re-probe) plus rapid boot boost. Every proxy is verified with a real site token bootstrap AND a
   stream canary before use. Tokens are minted through the proxy exits.
 - **Proxy-only site traffic, CDN-direct playback**: all site API calls go
   through verified proxies; Stremio receives signed `bcdnxw` CDN URLs so the
@@ -18,6 +18,10 @@ audio languages, with a **4× continuously verified free proxy pool**.
 - **Full `/configure` page**: minimum quality (incl. 4K only), multi-language
   audio chips, dubs/subs toggles, max streams (0 = all), sort order, label
   style, live Stremio card preview and one-click install link.
+
+## Live URL
+
+`https://7cf93b4f208a-moviebox-proxy-stream.baby-beamup.club/manifest.json`
 
 ## Deploy
 
@@ -34,7 +38,9 @@ Required repository secrets:
 | `PROJECT_NAME` | Beamup project slug (letters, numbers, hyphens) |
 
 The app reads `PORT` and binds `0.0.0.0` (Dokku/Herokuish Python buildpack via
-`requirements.txt` + `Procfile`).
+`requirements.txt` + `Procfile`). Dynamic responses send
+`Cache-Control: no-store` so Cloudflare never serves stale stream answers.
+No `Dockerfile` is committed (Beamup Herokuish requirement).
 
 ## Local run
 

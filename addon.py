@@ -22,7 +22,7 @@ import re
 import threading
 import time
 import traceback
-from concurrent.futures import ThreadPoolExecutor, as_completed
+from concurrent.futures import ThreadPoolExecutor, FIRST_COMPLETED, wait
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import unquote, urlparse, parse_qs
 
@@ -39,7 +39,7 @@ BUILD_HASH = __import__("hashlib").sha256(
 ).hexdigest()[:12]
 ADDON_ID = "com.movieboxonline.proxy.streams"
 ADDON_NAME = "MovieBox Online · 4K Proxy Streams"
-DEADLINE = float(os.environ.get("MB_DEADLINE", "8.0"))
+DEADLINE = float(os.environ.get("MB_DEADLINE", "10.5"))
 FULL_BUDGET = float(os.environ.get("MB_FULL_BUDGET", "35"))
 WORKERS = int(os.environ.get("MB_WORKERS", "16"))
 MAX_CANDIDATES = int(os.environ.get("MB_MAX_CANDIDATES", "30"))
@@ -197,51 +197,6 @@ def _resolve(ctype: str, imdb: str, se: int, ep: int, cfg: dict,
             "is_sub": False, "score": c["score"],
         }
 
-    # Detail page __NUXT_DATA__ lists every dubbed/subbed subjectId.
-    if len(found) < MAX_CANDIDATES and (cfg["include_dubs"] or cfg["include_subs"]):
-        seeds = list(found.values())[:3]
-        ex = ThreadPoolExecutor(max_workers=min(3, len(seeds)))
-        try:
-            futs = [ex.submit(MB.dubs, c["subjectId"], c["detailPath"], t_end)
-                    for c in seeds]
-            for f in as_completed(futs, timeout=max(0.5, min(3.0, t_end - time.time()))):
-                try:
-                    dubs = f.result()
-                except Exception:
-                    continue
-                for d in dubs:
-                    if len(found) >= MAX_CANDIDATES:
-                        break
-                    sid = d["subjectId"]
-                    if sid in found:
-                        if d.get("label") and d["label"] != "Original":
-                            found[sid]["label"] = d["label"]
-                            found[sid]["lang"] = d.get("lang") or found[sid]["lang"]
-                            found[sid]["is_sub"] = bool(d.get("is_sub"))
-                        continue
-                    found[sid] = {
-                        "subjectId": sid, "detailPath": d["detailPath"],
-                        "title": d.get("title") or title,
-                        "lang": d.get("lang") or "",
-                        "label": d.get("label") or "Original",
-                        "is_sub": bool(d.get("is_sub")), "score": best,
-                    }
-        except TimeoutError:
-            pass
-        finally:
-            ex.shutdown(wait=False, cancel_futures=True)
-
-    jobs = []
-    for c in found.values():
-        if c["is_sub"] and not cfg["include_subs"]:
-            continue
-        if c["lang"] and not cfg["include_dubs"]:
-            continue
-        if not _allowed_lang(c, cfg):
-            continue
-        c_se, c_ep = (se, ep) if ctype == "series" else (0, 0)
-        jobs.append((c, c_se, c_ep))
-
     def one(c: dict, c_se: int, c_ep: int) -> list[dict]:
         if ctype == "series":
             d = MB.detail(c["subjectId"], c["detailPath"], deadline=t_end)
@@ -250,30 +205,85 @@ def _resolve(ctype: str, imdb: str, se: int, ep: int, cfg: dict,
         streams = MB.play(c["subjectId"], c["detailPath"], c_se, c_ep,
                           deadline=t_end)
         label = str(c.get("label") or c.get("lang") or "Original")
-        cards = []
+        out = []
         for s in streams:
             if s["res"] and s["res"] < cfg["min_res"]:
                 continue
             name, title_line = _card(s, label, cfg["style"])
-            cards.append({
+            out.append({
                 "name": name, "title": title_line, "url": s["url"],
                 "_res": s["res"], "_size": s["size"],
                 "_lang": c["lang"], "_label": label,
             })
-        return cards
+        return out
 
     cards: list[dict] = []
     complete = True
-    ex = ThreadPoolExecutor(max_workers=min(WORKERS, max(1, len(jobs))))
+    pending: dict = {}
+    ex = ThreadPoolExecutor(max_workers=WORKERS)
+
+    def add_play(c: dict):
+        if c["is_sub"] and not cfg["include_subs"]:
+            return
+        if c["lang"] and not cfg["include_dubs"]:
+            return
+        if not _allowed_lang(c, cfg):
+            return
+        c_se, c_ep = (se, ep) if ctype == "series" else (0, 0)
+        f = ex.submit(one, c, c_se, c_ep)
+        pending[f] = ("play", c)
+
+    def add_dubs(c: dict):
+        f = ex.submit(MB.dubs, c["subjectId"], c["detailPath"], t_end)
+        pending[f] = ("dub", c)
+
     try:
-        futs = {ex.submit(one, c, s, e): c for c, s, e in jobs}
-        for f in as_completed(futs, timeout=max(1.0, t_end - time.time())):
+        # Play the primary candidates immediately, in parallel with dub lookup,
+        # so no wall-clock budget is wasted waiting for __NUXT_DATA__.
+        for c in list(found.values()):
+            add_play(c)
+        if len(found) < MAX_CANDIDATES and (cfg["include_dubs"] or cfg["include_subs"]):
+            for c in list(found.values())[:3]:
+                add_dubs(c)
+        while pending and time.time() < t_end:
             try:
-                cards.extend(f.result())
-            except Exception:
-                pass
-    except TimeoutError:
-        complete = False  # Return completed streams; background fills the rest.
+                done, _ = wait(pending, timeout=max(0.05, t_end - time.time()),
+                               return_when=FIRST_COMPLETED)
+            except TimeoutError:
+                done = set()
+            if not done:
+                complete = False
+                break
+            for f in done:
+                kind, c = pending.pop(f)
+                try:
+                    res = f.result()
+                except Exception:
+                    continue
+                if kind == "play":
+                    cards.extend(res)
+                else:
+                    for d in (res or []):
+                        if len(found) >= MAX_CANDIDATES:
+                            break
+                        sid = d["subjectId"]
+                        if sid in found:
+                            if d.get("label") and d["label"] != "Original":
+                                found[sid]["label"] = d["label"]
+                                found[sid]["lang"] = d.get("lang") or found[sid]["lang"]
+                                found[sid]["is_sub"] = bool(d.get("is_sub"))
+                            continue
+                        nc = {
+                            "subjectId": sid, "detailPath": d["detailPath"],
+                            "title": d.get("title") or title,
+                            "lang": d.get("lang") or "",
+                            "label": d.get("label") or "Original",
+                            "is_sub": bool(d.get("is_sub")), "score": best,
+                        }
+                        found[sid] = nc
+                        add_play(nc)
+        if pending:
+            complete = False
     finally:
         ex.shutdown(wait=False, cancel_futures=True)
 

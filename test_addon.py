@@ -264,7 +264,7 @@ class TestAddon(unittest.TestCase):
                  "subjectId": "1", "detailPath": "x", "title": "X",
                  "lang": "", "score": 100.0}]), \
              patch.object(addon.MB, "dubs", return_value=[]), \
-             patch.object(addon, "as_completed", side_effect=TimeoutError):
+             patch.object(addon, "wait", side_effect=TimeoutError):
             streams, _ = addon.stream_answer("movie", "tt1112223", 1, 1, cfg)
         self.assertEqual(streams, [])
 

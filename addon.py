@@ -39,7 +39,7 @@ BUILD_HASH = __import__("hashlib").sha256(
 ).hexdigest()[:12]
 ADDON_ID = "com.movieboxonline.proxy.streams"
 ADDON_NAME = "MovieBox Online · 4K Proxy Streams"
-DEADLINE = float(os.environ.get("MB_DEADLINE", "9.8"))
+DEADLINE = float(os.environ.get("MB_DEADLINE", "9.0"))
 FULL_BUDGET = float(os.environ.get("MB_FULL_BUDGET", "35"))
 WORKERS = int(os.environ.get("MB_WORKERS", "16"))
 MAX_CANDIDATES = int(os.environ.get("MB_MAX_CANDIDATES", "30"))
@@ -329,8 +329,9 @@ def stream_answer(ctype: str, imdb: str, se: int, ep: int, cfg: dict) -> tuple[l
             _BUILDING.add(key)
     try:
         streams, complete = _resolve(ctype, imdb, se, ep, cfg, budget=DEADLINE)
-        ANSWER_CACHE.put(key, streams, 1200 if complete and streams else 2)
-        if not complete:
+        ANSWER_CACHE.put(key, streams,
+                         1200 if complete and streams else (2 if streams else 0))
+        if not complete or not streams:
             threading.Thread(target=_background_fill,
                              args=(ctype, imdb, se, ep, cfg, key),
                              daemon=True).start()

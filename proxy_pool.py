@@ -482,21 +482,36 @@ class ProxyPool:
                 headers: dict | None = None, timeout: float = 8.0,
                 attempts: int = 4, needs_token: bool = True,
                 accept: Callable[[requests.Response], bool] | None = None,
-                set_auth: bool = True, set_cookie: bool = False) -> requests.Response | None:
+                set_auth: bool = True, set_cookie: bool = False,
+                deadline: float | None = None) -> requests.Response | None:
         exits = self._ranked(attempts)
-        if not exits:
+        if not exits and (deadline is None or deadline - time.time() > 2.0):
             self.top_up()
             exits = self._ranked(attempts)
-        if not exits:
+        if not exits and (deadline is None or deadline - time.time() > 2.0):
             self.refresh(force=True)
             exits = self._ranked(attempts)
         if not exits:
+            if deadline is None:
+                threading.Thread(target=self.top_up, daemon=True).start()
             raise NoVerifiedProxy("no verified proxy exit available")
 
         hdrs = dict(headers or {})
         for e in exits:
+            if deadline is not None:
+                left = deadline - time.time()
+                if left <= 0.25:
+                    break
+                tmo = min(timeout, left)
+            else:
+                tmo = timeout
             self._requests += 1
-            tok = self.get_token(e) if needs_token else ""
+            if not needs_token:
+                tok = ""
+            elif deadline is not None and deadline - time.time() <= 0.8:
+                tok = e.token      # skip slow token bootstrap near the wall
+            else:
+                tok = self.get_token(e)
             h = dict(hdrs)
             if set_auth and tok:
                 h["Authorization"] = "Bearer " + tok
@@ -506,7 +521,7 @@ class ProxyPool:
             try:
                 r = requests.request(
                     method, url, params=params, json=json_body, headers=h,
-                    proxies=self._px(e), timeout=timeout,
+                    proxies=self._px(e), timeout=tmo,
                 )
                 ms = int((time.time() - t0) * 1000)
                 if r.status_code in (401, 403) and needs_token:

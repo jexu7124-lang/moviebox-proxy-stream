@@ -34,7 +34,7 @@ HOST = os.environ.get("HOST", "0.0.0.0")
 VERSION = "2.0.0"
 ADDON_ID = "com.movieboxonline.proxy.streams"
 ADDON_NAME = "MovieBox Online · 4K Proxy Streams"
-DEADLINE = float(os.environ.get("MB_DEADLINE", "9.0"))
+DEADLINE = float(os.environ.get("MB_DEADLINE", "8.0"))
 FULL_BUDGET = float(os.environ.get("MB_FULL_BUDGET", "35"))
 WORKERS = int(os.environ.get("MB_WORKERS", "16"))
 MAX_CANDIDATES = int(os.environ.get("MB_MAX_CANDIDATES", "30"))
@@ -165,12 +165,13 @@ def _allowed_lang(c: dict, cfg: dict) -> bool:
 def _resolve(ctype: str, imdb: str, se: int, ep: int, cfg: dict,
              budget: float = DEADLINE) -> tuple[list[dict], bool]:
     """Collect ALL stream rows across every resolution (up to 4K) and language."""
-    meta = MB.cinemeta(ctype, imdb)
+    t_end = time.time() + budget
+    meta = MB.cinemeta(ctype, imdb, deadline=t_end)
     if not meta or not meta.get("name"):
         return [], True
     title, year = meta["name"], meta.get("year")
 
-    cands = MB.search(title, ctype, year)
+    cands = MB.search(title, ctype, year, deadline=t_end)
     if not cands:
         return [], True
     best = cands[0]["score"]
@@ -196,9 +197,9 @@ def _resolve(ctype: str, imdb: str, se: int, ep: int, cfg: dict,
         seeds = list(found.values())[:3]
         ex = ThreadPoolExecutor(max_workers=min(3, len(seeds)))
         try:
-            futs = [ex.submit(MB.dubs, c["subjectId"], c["detailPath"])
+            futs = [ex.submit(MB.dubs, c["subjectId"], c["detailPath"], t_end)
                     for c in seeds]
-            for f in as_completed(futs, timeout=max(1.0, min(4.0, budget * 0.35))):
+            for f in as_completed(futs, timeout=max(0.5, min(3.0, t_end - time.time()))):
                 try:
                     dubs = f.result()
                 except Exception:
@@ -238,10 +239,11 @@ def _resolve(ctype: str, imdb: str, se: int, ep: int, cfg: dict,
 
     def one(c: dict, c_se: int, c_ep: int) -> list[dict]:
         if ctype == "series":
-            d = MB.detail(c["subjectId"], c["detailPath"])
+            d = MB.detail(c["subjectId"], c["detailPath"], deadline=t_end)
             if not MB.season_ok(d, c_se, c_ep):
                 return []
-        streams = MB.play(c["subjectId"], c["detailPath"], c_se, c_ep)
+        streams = MB.play(c["subjectId"], c["detailPath"], c_se, c_ep,
+                          deadline=t_end)
         label = str(c.get("label") or c.get("lang") or "Original")
         cards = []
         for s in streams:
@@ -256,7 +258,6 @@ def _resolve(ctype: str, imdb: str, se: int, ep: int, cfg: dict,
         return cards
 
     cards: list[dict] = []
-    t_end = time.time() + budget
     complete = True
     ex = ThreadPoolExecutor(max_workers=min(WORKERS, max(1, len(jobs))))
     try:

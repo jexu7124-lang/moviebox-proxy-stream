@@ -157,7 +157,7 @@ class MovieBoxClient:
         return h
 
     # ------------------------------------------------------------ Cinemeta
-    def cinemeta(self, ctype: str, imdb: str) -> dict | None:
+    def cinemeta(self, ctype: str, imdb: str, deadline: float | None = None) -> dict | None:
         key = (ctype, imdb)
         hit, val = self.meta_cache.get(key)
         if hit:
@@ -168,12 +168,14 @@ class MovieBoxClient:
         # (not site content), so allow a direct fallback if proxies fail.
         r = self.pool.request(
             "GET", url, headers={"Accept": "application/json", "User-Agent": UA},
-            timeout=6, attempts=2, needs_token=False, set_auth=False, accept=ok,
+            timeout=5, attempts=2, needs_token=False, set_auth=False,
+            accept=ok, deadline=deadline,
         )
         if r is None:
             try:
+                tmo = 5 if deadline is None else min(5.0, max(0.5, deadline - time.time()))
                 direct = requests.get(url, headers={"Accept": "application/json",
-                                                    "User-Agent": UA}, timeout=7)
+                                                    "User-Agent": UA}, timeout=tmo)
                 if direct.status_code == 200 and ok(direct):
                     r = direct
             except Exception:
@@ -190,7 +192,8 @@ class MovieBoxClient:
         return meta
 
     # -------------------------------------------------------------- search
-    def _search_raw(self, kw: str, stype: int, page: int = 1) -> list[dict]:
+    def _search_raw(self, kw: str, stype: int, page: int = 1,
+                    deadline: float | None = None) -> list[dict]:
         r = self.pool.request(
             "POST", SITE + SEARCH_PATH,
             json_body={"keyword": kw, "page": page, "perPage": 50,
@@ -198,6 +201,7 @@ class MovieBoxClient:
             headers=self._hdrs(kind="api"),
             timeout=5, attempts=3, needs_token=True, set_auth=True,
             accept=lambda resp: (resp.json() or {}).get("code") == 0,
+            deadline=deadline,
         )
         if r is None:
             return []
@@ -206,7 +210,8 @@ class MovieBoxClient:
         except Exception:
             return []
 
-    def search(self, title: str, ctype: str, year: int | None = None) -> list[dict]:
+    def search(self, title: str, ctype: str, year: int | None = None,
+               deadline: float | None = None) -> list[dict]:
         """Collect *all* matching rows (including language variants), no early stop."""
         stype = 1 if ctype == "movie" else 2
         key = (ctype, title.lower().strip(), year)
@@ -226,7 +231,9 @@ class MovieBoxClient:
         found: dict[str, dict] = {}
         for q in queries[:1]:
             for page in (1,):
-                items = self._search_raw(q, stype, page)
+                if deadline and time.time() > deadline:
+                    break
+                items = self._search_raw(q, stype, page, deadline)
                 if not items:
                     break
                 for it in items:
@@ -254,7 +261,9 @@ class MovieBoxClient:
         if not found:
             for q in queries[1:]:
                 for page in (1, 2):
-                    items = self._search_raw(q, stype, page)
+                    if deadline and time.time() > deadline:
+                        break
+                    items = self._search_raw(q, stype, page, deadline)
                     for it in items:
                         sid = str(it.get("subjectId") or "")
                         dp = str(it.get("detailPath") or "")
@@ -319,7 +328,7 @@ class MovieBoxClient:
             })
         return out
 
-    def dubs(self, sid: str, dp: str) -> list[dict]:
+    def dubs(self, sid: str, dp: str, deadline: float | None = None) -> list[dict]:
         """Fetch every language variant listed on the title's detail page."""
         key = (sid, dp)
         hit, val = self.dub_cache.get(key)
@@ -327,11 +336,14 @@ class MovieBoxClient:
             return val
         out = []
         for seg in ("movies", "tv"):
+            if deadline and time.time() > deadline:
+                break
             r = self.pool.request(
                 "GET", f"{SITE}/{seg}/{dp}",
                 headers={"Accept": "text/html", "User-Agent": UA},
                 timeout=6, attempts=2, needs_token=False, set_auth=False,
                 accept=lambda resp: '"__NUXT_DATA__"' in resp.text,
+                deadline=deadline,
             )
             if r is None:
                 continue
@@ -342,7 +354,7 @@ class MovieBoxClient:
         return out
 
     # -------------------------------------------------------------- detail
-    def detail(self, sid: str, dp: str) -> dict | None:
+    def detail(self, sid: str, dp: str, deadline: float | None = None) -> dict | None:
         key = (sid, dp)
         hit, val = self.detail_cache.get(key)
         if hit:
@@ -353,6 +365,7 @@ class MovieBoxClient:
             headers=self._hdrs(referer=f"{SITE}/movies/{dp}"),
             timeout=5, attempts=3, needs_token=False, set_auth=False,
             accept=lambda resp: bool((resp.json().get("data") or {}).get("subject")),
+            deadline=deadline,
         )
         d = None
         if r is not None:
@@ -364,7 +377,8 @@ class MovieBoxClient:
         return d
 
     # ---------------------------------------------------------------- play
-    def play(self, sid: str, dp: str, se: int = 0, ep: int = 0) -> list[dict]:
+    def play(self, sid: str, dp: str, se: int = 0, ep: int = 0,
+             deadline: float | None = None) -> list[dict]:
         key = (sid, dp, se, ep)
         hit, val = self.play_cache.get(key)
         if hit:
@@ -378,6 +392,7 @@ class MovieBoxClient:
             timeout=6, attempts=3, needs_token=True,
             set_auth=False, set_cookie=True,
             accept=lambda resp: self._has_media(resp),
+            deadline=deadline,
         )
         streams = []
         if r is not None:

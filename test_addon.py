@@ -227,7 +227,7 @@ class TestAddon(unittest.TestCase):
             {"subjectId": "4", "detailPath": "x-sub", "title": "Spanish sub",
              "lang": "spanish", "label": "Spanish sub", "is_sub": True},
         ]
-        def fake_play(sid, dp, se=0, ep=0):
+        def fake_play(sid, dp, se=0, ep=0, deadline=None):
             return [
                 {"url": f"https://cdn/{sid}-1080.mp4", "res": 1080,
                  "size": 1000, "codec": "h264", "format": "MP4"},

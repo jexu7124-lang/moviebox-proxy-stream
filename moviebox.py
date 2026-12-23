@@ -392,7 +392,7 @@ class MovieBoxClient:
             params={"subjectId": sid, "se": str(se), "ep": str(ep),
                     "detailPath": dp},
             headers=self._hdrs(referer=referer),
-            timeout=4.0, attempts=2, needs_token=True,
+            timeout=3.5, attempts=1, needs_token=True,
             set_auth=False, set_cookie=True,
             accept=lambda resp: self._has_media(resp),
             deadline=deadline,

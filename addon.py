@@ -41,7 +41,7 @@ ADDON_ID = "com.movieboxonline.proxy.streams"
 ADDON_NAME = "MovieBox Online · 4K Proxy Streams"
 DEADLINE = float(os.environ.get("MB_DEADLINE", "9.0"))
 FULL_BUDGET = float(os.environ.get("MB_FULL_BUDGET", "35"))
-WORKERS = int(os.environ.get("MB_WORKERS", "16"))
+WORKERS = int(os.environ.get("MB_WORKERS", "24"))
 MAX_CANDIDATES = int(os.environ.get("MB_MAX_CANDIDATES", "30"))
 SAFETY_MAX = int(os.environ.get("MB_MAX_STREAMS", "250"))
 

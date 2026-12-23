@@ -251,8 +251,9 @@ class ProxyPool:
         url = exit_or_url.url if isinstance(exit_or_url, Exit) else exit_or_url
         return {"http": url, "https": url}
 
-    def bootstrap_token(self, target: Exit | str) -> str | None:
+    def bootstrap_token(self, target: Exit | str, timeout: float | None = None) -> str | None:
         """Mint the platform JWT *through* the given proxy exit."""
+        tmo = timeout or PROBE_TIMEOUT
         try:
             t0 = time.time()
             r = requests.post(
@@ -260,7 +261,7 @@ class ProxyPool:
                 json={"keyword": "a", "perPage": 1},
                 headers={"Content-Type": "application/json", "User-Agent": UA,
                          "Origin": SITE, "Referer": SITE + "/"},
-                proxies=self._px(target), timeout=PROBE_TIMEOUT,
+                proxies=self._px(target), timeout=tmo,
             )
             xuser = r.headers.get("x-user") or ""
             token = (json.loads(xuser).get("token") if xuser else "") or ""
@@ -278,7 +279,8 @@ class ProxyPool:
             return None
 
     @staticmethod
-    def _canary_ok(target: Exit | str) -> bool:
+    def _canary_ok(target: Exit | str, timeout: float | None = None) -> bool:
+        tmo = timeout or PROBE_TIMEOUT
         url = SITE + "/wefeed-h5api-bff/subject/play"
         base = {"Accept": "application/json",
                 "X-Client-Info": json.dumps({"timezone": TZ}),
@@ -289,7 +291,7 @@ class ProxyPool:
             h = {**base, "Referer": f"{SITE}/movies/{dp}"}
             try:
                 r = requests.get(url, params={"detailPath": dp, **p}, headers=h,
-                                 proxies=ProxyPool._px(target), timeout=PROBE_TIMEOUT)
+                                 proxies=ProxyPool._px(target), timeout=tmo)
                 if r.status_code != 200:
                     continue
                 d = (r.json().get("data") or {})
@@ -299,14 +301,14 @@ class ProxyPool:
                 continue
         return False
 
-    def _probe(self, url: str) -> tuple[str, float, bool] | None:
-        tok = self.bootstrap_token(url)
+    def _probe(self, url: str, timeout: float | None = None) -> tuple[str, float, bool] | None:
+        tok = self.bootstrap_token(url, timeout=timeout)
         if not tok:
             return None
         with self._lock:
             e = self._exits.get(url)
             ms = e.latency if e else 9999
-        return (url, ms, self._canary_ok(url))
+        return (url, ms, self._canary_ok(url, timeout=timeout))
 
     def _get_or_create(self, target: Exit | str) -> Exit:
         url = target.url if isinstance(target, Exit) else target
@@ -388,7 +390,7 @@ class ProxyPool:
             self._refresh_lock.release()
 
     # ---------------------------------------------------------- fast top-up
-    def top_up(self, wave: int = 90):
+    def top_up(self, wave: int = 90, fast: bool = False):
         """Verify a fresh wave of unseen candidates and merge into the pool."""
         if not self._topup_lock.acquire(blocking=False):
             return
@@ -409,8 +411,9 @@ class ProxyPool:
             if not todo:
                 return
             verified: dict[str, tuple[float, bool]] = {}
+            tmo = 2.5 if fast else None
             with ThreadPoolExecutor(max_workers=min(PROBE_WORKERS, len(todo))) as ex:
-                for res in ex.map(self._probe, todo):
+                for res in ex.map(lambda u: self._probe(u, timeout=tmo), todo):
                     if res:
                         u, ms, ok = res
                         verified[u] = (ms, ok)
@@ -485,8 +488,8 @@ class ProxyPool:
                 set_auth: bool = True, set_cookie: bool = False,
                 deadline: float | None = None) -> requests.Response | None:
         exits = self._ranked(attempts)
-        if not exits and (deadline is None or deadline - time.time() > 2.0):
-            self.top_up()
+        if not exits and (deadline is None or deadline - time.time() > 3.5):
+            self.top_up(wave=60, fast=True)
             exits = self._ranked(attempts)
         if not exits and (deadline is None or deadline - time.time() > 2.0):
             self.refresh(force=True)

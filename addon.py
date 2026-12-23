@@ -39,7 +39,7 @@ BUILD_HASH = __import__("hashlib").sha256(
 ).hexdigest()[:12]
 ADDON_ID = "com.movieboxonline.proxy.streams"
 ADDON_NAME = "MovieBox Online · 4K Proxy Streams"
-DEADLINE = float(os.environ.get("MB_DEADLINE", "8.5"))
+DEADLINE = float(os.environ.get("MB_DEADLINE", "9.8"))
 FULL_BUDGET = float(os.environ.get("MB_FULL_BUDGET", "35"))
 WORKERS = int(os.environ.get("MB_WORKERS", "16"))
 MAX_CANDIDATES = int(os.environ.get("MB_MAX_CANDIDATES", "30"))

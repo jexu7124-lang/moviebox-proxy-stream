@@ -284,7 +284,8 @@ class MovieBoxClient:
                     break
 
         out = sorted(found.values(), key=lambda x: -x["score"])
-        self.search_cache.put(key, out, 1800 if out else 90)
+        if out or not (deadline and time.time() >= deadline):
+            self.search_cache.put(key, out, 1800 if out else 20)
         return out
 
     # -------------------------------------------------------------- dubs
@@ -350,7 +351,8 @@ class MovieBoxClient:
             out = self._parse_nuxt_dubs(r.text)
             if out:
                 break
-        self.dub_cache.put(key, out, 1800 if out else 120)
+        if out or not (deadline and time.time() >= deadline):
+            self.dub_cache.put(key, out, 1800 if out else 20)
         return out
 
     # -------------------------------------------------------------- detail
@@ -373,7 +375,8 @@ class MovieBoxClient:
                 d = (r.json().get("data") or {})
             except Exception:
                 pass
-        self.detail_cache.put(key, d, 1800 if d else 90)
+        if d or not (deadline and time.time() >= deadline):
+            self.detail_cache.put(key, d, 1800 if d else 20)
         return d
 
     # ---------------------------------------------------------------- play
@@ -400,7 +403,11 @@ class MovieBoxClient:
                 streams = self._parse_streams((r.json().get("data") or {}))
             except Exception:
                 streams = []
-        self.play_cache.put(key, streams, 1500 if streams else 25)
+        # A deadline expiry is a timeout, not an empty upstream answer:
+        # never poison the cache with a false negative in that case.
+        timed_out = deadline is not None and time.time() >= deadline
+        if streams or not timed_out:
+            self.play_cache.put(key, streams, 1500 if streams else 8)
         return streams
 
     @staticmethod

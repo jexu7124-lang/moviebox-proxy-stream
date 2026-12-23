@@ -199,7 +199,7 @@ class MovieBoxClient:
             json_body={"keyword": kw, "page": page, "perPage": 50,
                        "subjectType": stype, "tabId": "All"},
             headers=self._hdrs(kind="api"),
-            timeout=4, attempts=2, needs_token=True, set_auth=True,
+            timeout=3.5, attempts=2, needs_token=True, set_auth=True,
             accept=lambda resp: (resp.json() or {}).get("code") == 0,
             deadline=deadline,
         )
@@ -341,7 +341,7 @@ class MovieBoxClient:
             r = self.pool.request(
                 "GET", f"{SITE}/{seg}/{dp}",
                 headers={"Accept": "text/html", "User-Agent": UA},
-                timeout=4, attempts=2, needs_token=False, set_auth=False,
+                timeout=3.5, attempts=2, needs_token=False, set_auth=False,
                 accept=lambda resp: '"__NUXT_DATA__"' in resp.text,
                 deadline=deadline,
             )
@@ -389,7 +389,7 @@ class MovieBoxClient:
             params={"subjectId": sid, "se": str(se), "ep": str(ep),
                     "detailPath": dp},
             headers=self._hdrs(referer=referer),
-            timeout=4.5, attempts=2, needs_token=True,
+            timeout=4.0, attempts=2, needs_token=True,
             set_auth=False, set_cookie=True,
             accept=lambda resp: self._has_media(resp),
             deadline=deadline,

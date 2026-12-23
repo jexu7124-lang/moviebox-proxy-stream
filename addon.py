@@ -114,6 +114,7 @@ def manifest(cfg_b64: str = "") -> dict:
                         "video plays directly from the signed CDN."),
         "types": ["movie", "series"],
         "resources": ["stream"],
+        "catalogs": [],
         "stream": [
             {"type": "movie", "idPrefix": "tt"},
             {"type": "series", "idPrefix": "tt"},

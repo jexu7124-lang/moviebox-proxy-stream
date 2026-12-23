@@ -167,7 +167,12 @@ class TestAddon(unittest.TestCase):
         m = addon.manifest()
         self.assertEqual(m["resources"], ["stream"])
         self.assertNotIn("catalog", m["resources"])
+        self.assertEqual(m["catalogs"], [])  # Beamup stremio-addon-linter requires array
         self.assertEqual([x["type"] for x in m["stream"]], ["movie", "series"])
+        self.assertIsInstance(m["id"], str)
+        self.assertIsInstance(m["name"], str)
+        self.assertIsInstance(m["version"], str)
+        self.assertIsInstance(m["types"], list)
 
     def test_default_streams_unlimited(self):
         self.assertEqual(addon.DEFAULT_CFG["max_streams"], 0)
